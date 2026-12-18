@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         Instagram Full Size HD Image Viewer & Downloader
+// @name         Instagram HD-HQ Image Downloader-Viewer
 // @namespace    https://github.com/touzanicr7
-// @version      1.0.0
-// @description  Open, view, and download Instagram images in full resolution (HD / original quality) with a single click. Works on feeds, posts, dialogs, and carousels via Instagram API with automatic srcset fallback.
+// @version      1.0.1
+// @description  Shows a zoom-in cursor and opens Instagram images in full resolution (HD / HQ / original quality) with a single click for easy viewing and downloading. Works on feeds, posts, dialogs, and carousels via Instagram API with automatic srcset fallback.
 // @author       touzanicr7
 // @license      MIT
 // @match        https://www.instagram.com/*
@@ -46,25 +46,25 @@
         }
     `);
 
-    function mostrarToast(texto, duracion = 2200) {
+    function showToast(message, duration = 2200) {
         let el = document.getElementById('ig-hq-toast');
         if (!el) {
             el = document.createElement('div');
             el.id = 'ig-hq-toast';
             document.body.appendChild(el);
         }
-        el.textContent = texto;
+        el.textContent = message;
         el.classList.add('show');
         clearTimeout(el._timer);
-        el._timer = setTimeout(() => el.classList.remove('show'), duracion);
+        el._timer = setTimeout(() => el.classList.remove('show'), duration);
     }
 
-    function forzarCookiesHQ() {
+    function forceHQCookies() {
         document.cookie = 'wd=1920x1080; path=/; domain=.instagram.com';
         document.cookie = 'dpr=2; path=/; domain=.instagram.com';
     }
 
-    function shortcodeAMediaId(shortcode) {
+    function shortcodeToMediaId(shortcode) {
         let id = 0n;
         for (const ch of shortcode) {
             const idx = ALPHABET.indexOf(ch);
@@ -74,8 +74,8 @@
         return id.toString();
     }
 
-    function extraerShortcode(elemento) {
-        const article = elemento.closest('article') || elemento.closest('div[role="dialog"]') || document;
+    function extractShortcode(element) {
+        const article = element.closest('article') || element.closest('div[role="dialog"]') || document;
         const link = article.querySelector('a[href*="/p/"], a[href*="/reel/"], a[href*="/tv/"]');
         if (link) {
             const m = link.getAttribute('href').match(/\/(?:p|reel|tv)\/([A-Za-z0-9_-]+)/);
@@ -85,52 +85,52 @@
         return mUrl ? mUrl[1] : null;
     }
 
-    function extraerCacheKey(url) {
+    function extractCacheKey(url) {
         if (!url) return null;
         const m = url.match(/ig_cache_key=([^&]+)/);
         return m ? decodeURIComponent(m[1]).split('.')[0] : null;
     }
 
-    function obtenerMejorDeSrcset(img) {
+    function getBestFromSrcset(img) {
         if (img.srcset) {
-            let mejorUrl = img.currentSrc || img.src;
-            let maxAncho = 0;
-            for (const entrada of img.srcset.split(',')) {
-                const partes = entrada.trim().split(/\s+/);
-                if (partes.length >= 2) {
-                    const url = partes[0];
-                    const match = partes[1].match(/^(\d+)w$/);
-                    const ancho = match ? parseInt(match[1], 10) : 0;
-                    if (ancho > maxAncho) {
-                        maxAncho = ancho;
-                        mejorUrl = url;
+            let bestUrl = img.currentSrc || img.src;
+            let maxWidth = 0;
+            for (const entry of img.srcset.split(',')) {
+                const parts = entry.trim().split(/\s+/);
+                if (parts.length >= 2) {
+                    const url = parts[0];
+                    const match = parts[1].match(/^(\d+)w$/);
+                    const width = match ? parseInt(match[1], 10) : 0;
+                    if (width > maxWidth) {
+                        maxWidth = width;
+                        bestUrl = url;
                     }
                 }
             }
-            if (mejorUrl) return { url: mejorUrl, w: maxAncho, h: 0 };
+            if (bestUrl) return { url: bestUrl, w: maxWidth, h: 0 };
         }
         return { url: img.currentSrc || img.src, w: img.naturalWidth || 0, h: img.naturalHeight || 0 };
     }
 
-    function obtenerMejorCandidatoDeSlide(slide) {
-        const cands = slide?.image_versions2?.candidates || [];
-        if (!cands.length) return null;
-        const mejor = cands.reduce((a, b) =>
+    function getBestSlideCandidate(slide) {
+        const candidates = slide?.image_versions2?.candidates || [];
+        if (!candidates.length) return null;
+        const best = candidates.reduce((a, b) =>
             (a.width * a.height) >= (b.width * b.height) ? a : b
         );
         return {
-            url: mejor.url,
-            w: mejor.width,
-            h: mejor.height,
+            url: best.url,
+            w: best.width,
+            h: best.height,
             ow: slide.original_width || 0,
             oh: slide.original_height || 0
         };
     }
 
-    async function consultarMediaInfo(mediaId) {
+    async function fetchMediaInfo(mediaId) {
         if (mediaCache.has(mediaId)) return mediaCache.get(mediaId);
 
-        forzarCookiesHQ();
+        forceHQCookies();
 
         const resp = await fetch(`https://www.instagram.com/api/v1/media/${mediaId}/info/`, {
             headers: { 'x-ig-app-id': IG_APP_ID },
@@ -140,29 +140,30 @@
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
         const item = data.items?.[0];
-        if (!item) throw new Error('Respuesta sin items');
+        if (!item) throw new Error('Response contains no items');
 
         const slides = item.carousel_media || [item];
-        const completo = slides.every(s => {
-            const m = obtenerMejorCandidatoDeSlide(s);
+        const isComplete = slides.every(s => {
+            const m = getBestSlideCandidate(s);
             if (!m) return false;
             return m.w >= (s.original_width || 0) && m.h >= (s.original_height || 0);
         });
-        if (completo) {
+
+        if (isComplete) {
             mediaCache.set(mediaId, item);
         }
         return item;
     }
 
-    function encontrarSlideActual(item, img) {
+    function findCurrentSlide(item, img) {
         const slides = item.carousel_media || [item];
         if (slides.length === 1) return slides[0];
 
-        const imgKey = extraerCacheKey(img.currentSrc || img.src);
+        const imgKey = extractCacheKey(img.currentSrc || img.src);
         if (imgKey) {
             for (const s of slides) {
-                const cands = s?.image_versions2?.candidates || [];
-                if (cands.some(c => extraerCacheKey(c.url) === imgKey)) {
+                const candidates = s?.image_versions2?.candidates || [];
+                if (candidates.some(c => extractCacheKey(c.url) === imgKey)) {
                     return s;
                 }
             }
@@ -178,9 +179,9 @@
         return slides[0];
     }
 
-    // Clic directo sobre el contenedor de la imagen (sin interferir con flechas ni botones)
+    // Direct click on the image container (without interfering with arrows or buttons)
     document.addEventListener('click', async (e) => {
-        // Ignorar clics en botones de navegación (siguiente/anterior/etiquetas/sonido)
+        // Ignore clicks on navigation buttons (next/previous/tags/audio)
         if (e.target.closest('button, a')) return;
 
         const container = e.target.closest('div._aagu, article div[role="button"], div[role="dialog"] div[role="button"]');
@@ -194,40 +195,41 @@
 
         const win = window.open('about:blank', '_blank');
 
-        const shortcode = extraerShortcode(container);
-        const mediaId = shortcode ? shortcodeAMediaId(shortcode) : null;
+        const shortcode = extractShortcode(container);
+        const mediaId = shortcode ? shortcodeToMediaId(shortcode) : null;
 
         if (mediaId) {
             try {
-                mostrarToast('Buscando máxima resolución...');
-                const item = await consultarMediaInfo(mediaId);
-                const slide = encontrarSlideActual(item, img);
-                const mejor = obtenerMejorCandidatoDeSlide(slide);
+                showToast('Fetching maximum resolution...');
+                const item = await fetchMediaInfo(mediaId);
+                const slide = findCurrentSlide(item, img);
+                const best = getBestSlideCandidate(slide);
 
-                if (mejor?.url) {
-                    if (win) win.location.href = mejor.url;
-                    else window.open(mejor.url, '_blank', 'noopener,noreferrer');
+                if (best?.url) {
+                    if (win) win.location.href = best.url;
+                    else window.open(best.url, '_blank', 'noopener,noreferrer');
 
-                    mostrarToast(`Abierto: ${mejor.w}x${mejor.h} (orig: ${mejor.ow}x${mejor.oh})`, 2800);
+                    showToast(`Opened: ${best.w}x${best.h} (original: ${best.ow}x${best.oh})`, 2800);
                     return;
                 }
             } catch (err) {
-                console.warn('IG Fullsize v3.1 fallback a srcset:', err);
+                console.warn('IG Fullsize v3.1: Falling back to srcset:', err);
             }
         }
 
-        const fb = obtenerMejorDeSrcset(img);
-        if (fb?.url) {
-            if (win) win.location.href = fb.url;
-            else window.open(fb.url, '_blank', 'noopener,noreferrer');
-            mostrarToast(`Fallback srcset: ${fb.w ? fb.w + 'w' : 'actual'}`, 2500);
+        const fallback = getBestFromSrcset(img);
+        if (fallback?.url) {
+            if (win) win.location.href = fallback.url;
+            else window.open(fallback.url, '_blank', 'noopener,noreferrer');
+
+            showToast(`Srcset fallback: ${fallback.w ? fallback.w + 'w' : 'current'}`, 2500);
         } else if (win) {
             win.close();
         }
     }, true);
 
-    // Aplicar cursor zoom-in al contenedor superior (incluyendo la capa transparente de Instagram)
-    function marcarContenedores() {
+    // Apply the zoom-in cursor to the parent container (including Instagram's transparent overlay)
+    function markContainers() {
         document.querySelectorAll('div._aagu').forEach(box => {
             if (!box.dataset.igZoomMarked && box.querySelector('img') && !box.querySelector('video')) {
                 box.dataset.igZoomMarked = 'true';
@@ -237,10 +239,10 @@
         });
     }
 
-    const observer = new MutationObserver(marcarContenedores);
+    const observer = new MutationObserver(markContainers);
     observer.observe(document.body, { childList: true, subtree: true });
-    marcarContenedores();
-    forzarCookiesHQ();
+    markContainers();
+    forceHQCookies();
 
-    console.log('IG Fullsize v3.1 activo (Clic directo con cursor zoom-in)');
+    console.log('IG Fullsize v3.1 active (Direct click with zoom-in cursor)');
 })();
